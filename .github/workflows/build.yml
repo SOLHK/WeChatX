@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build:
     name: Build Upstream Baseline & WeChatX (Theos / macOS)
-    runs-on: macos-26
+    runs-on: macos-26-intel
     env:
       UPSTREAM_SHA: 0332e4473a7a1da0129a93a9ba9b8b3af6a291ae
 
@@ -66,6 +66,7 @@ jobs:
 
       - name: Build WeChatX Rootless (Release)
         run: |
+          rm -rf packages dist/rootless
           mkdir -p dist/rootless
           make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
           cp packages/*.deb dist/rootless/
@@ -80,9 +81,11 @@ jobs:
 
       - name: Build WeChatX Rootful (Release)
         run: |
+          rm -rf packages dist/rootful
           mkdir -p dist/rootful
           make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=
-          cp packages/*.deb dist/rootful/
+          ROOTFUL_DEB="$(ls packages/*.deb | head -n 1)"
+          cp "$ROOTFUL_DEB" "dist/rootful/$(basename "$ROOTFUL_DEB" | sed 's/_iphoneos-arm64\.deb$/_iphoneos-arm.deb/')"
           DYLIB_PATH="$(find .theos/obj -name 'WeChatX.dylib' | head -n 1)"
           cp "$DYLIB_PATH" dist/rootful/WeChatX.dylib
           echo "=== Rootful Release Verification ==="
