@@ -12,7 +12,6 @@ jobs:
     name: Build Upstream Baseline & WeChatX (Theos / macOS)
     runs-on: macos-26
     env:
-      THEOS: ${{ runner.temp }}/theos
       UPSTREAM_SHA: 0332e4473a7a1da0129a93a9ba9b8b3af6a291ae
 
     steps:
@@ -36,16 +35,18 @@ jobs:
 
       - name: Install Theos & link Xcode iOS SDK
         run: |
-          git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          THEOS_DIR="${RUNNER_TEMP}/theos"
+          echo "THEOS=${THEOS_DIR}" >> "$GITHUB_ENV"
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS_DIR"
           SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
           SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
-          mkdir -p "$THEOS/sdks"
-          ln -s "$SDK_PATH" "$THEOS/sdks/iPhoneOS${SDK_VER}.sdk"
-          ls -la "$THEOS/sdks"
+          mkdir -p "${THEOS_DIR}/sdks"
+          ln -s "$SDK_PATH" "${THEOS_DIR}/sdks/iPhoneOS${SDK_VER}.sdk"
+          ls -la "${THEOS_DIR}/sdks"
 
       - name: Verify untouched upstream baseline build (WCTabBarGlass)
         run: |
-          UPSTREAM_DIR="${{ runner.temp }}/upstream-baseline"
+          UPSTREAM_DIR="${RUNNER_TEMP}/upstream-baseline"
           rm -rf "$UPSTREAM_DIR"
           mkdir -p "$UPSTREAM_DIR"
           git archive "$UPSTREAM_SHA" | tar -x -C "$UPSTREAM_DIR"
