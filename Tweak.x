@@ -4,6 +4,7 @@
 #import "WCXConfig.h"
 #import "WCXContentPopManager.h"
 #import "WCXDiagnostics.h"
+#import "WCXInviteHideManager.h"
 #import "WCXSettingsViewController.h"
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -1061,6 +1062,40 @@ static void WCRefreshAfterActivation(void) {
 }
 %end
 
+%hook NewMainFrameViewController
+- (void)viewDidLoad {
+    %orig;
+    WCXInviteHideSyncMainFrameController((UIViewController *)self, @"mainFrame-viewDidLoad");
+}
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    WCXInviteHideSyncMainFrameController((UIViewController *)self, @"mainFrame-viewWillAppear");
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    WCXInviteHideSyncMainFrameController((UIViewController *)self, @"mainFrame-viewDidAppear");
+}
+- (void)initFooterView {
+    %orig;
+    WCXInviteHideSyncMainFrameController((UIViewController *)self, @"mainFrame-initFooterView");
+}
+- (void)initTableView {
+    %orig;
+    WCXInviteHideSyncMainFrameController((UIViewController *)self, @"mainFrame-initTableView");
+}
+- (void)forceReInitTableView {
+    %orig;
+    WCXInviteHideDidRebuildMainTableView((UIViewController *)self);
+}
+%end
+
+%hook UITableView
+- (void)setTableFooterView:(UIView *)tableFooterView {
+    %orig;
+    WCXInviteHideTableViewDidSetFooter((UITableView *)self);
+}
+%end
+
 static void WCConnectBar(UIView *bar) {
     if (objc_getAssociatedObject(bar,&WCBarSnapshotKey)) { WCLayout(bar); return; }
     if (bar.window) WCInvalidateBlur(objc_getAssociatedObject(bar,&WCStateKey));
@@ -1389,6 +1424,7 @@ static char WCGSettingsSectionKey;
     WCXContentPopInitialize(^{
         WCXRefreshGlassTabBars();
     });
+    WCXInviteHideInitialize();
     if (@available(iOS 26.0,*)) {
         %init(WCGNativeDesign);
     }
@@ -1403,6 +1439,7 @@ static char WCGSettingsSectionKey;
         (void)note;
         WCRefreshAfterActivation();
         WCXContentPopSyncAll(@"app-became-active");
+        WCXInviteHideSyncAll(@"app-became-active");
     }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{ WCRegisterSettings(); });
     WCXDiagLog(@"core", @"init", 0, @"WeChatX %@ initialized (settingsLocal=%@)", WCXVersion, WCXSettingsMethodsAreLocal() ? @"YES" : @"NO");
