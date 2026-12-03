@@ -2,6 +2,7 @@
 #import "WCXConfig.h"
 #import "WCXAboutSection.h"
 #import "WCXDiagnostics.h"
+#import "WCXLogViewerViewController.h"
 #import <dlfcn.h>
 #import <objc/runtime.h>
 #import <ptrauth.h>
@@ -15,11 +16,20 @@ typedef NS_ENUM(NSInteger, WCXSettingsSection) {
     WCXSettingsSectionCount
 };
 
+typedef NS_ENUM(NSInteger, WCXDiagRow) {
+    WCXDiagRowLoggingSwitch = 0,
+    WCXDiagRowViewLogs,
+    WCXDiagRowExportLogs,
+    WCXDiagRowClearLogs,
+    WCXDiagRowCount
+};
+
 typedef NS_ENUM(NSInteger, WCXToggleTag) {
     WCXToggleGlassEnabled = 100,
     WCXToggleHideTabLabels = 101,
     WCXToggleContentPopEnabled = 200,
-    WCXToggleHideInviteFriendEnabled = 300
+    WCXToggleHideInviteFriendEnabled = 300,
+    WCXToggleLoggingEnabled = 400
 };
 
 BOOL WCXSettingsMethodsAreLocal(void) {
@@ -49,6 +59,12 @@ BOOL WCXSettingsMethodsAreLocal(void) {
     self.tableView.rowHeight = UITableViewAutomaticDimension;
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:WCXSettingsSectionDiagnostics]
+                  withRowAnimation:UITableViewRowAnimationNone];
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     (void)tableView;
     return WCXSettingsSectionCount;
@@ -60,7 +76,7 @@ BOOL WCXSettingsMethodsAreLocal(void) {
         case WCXSettingsSectionGlass: return WCXGlassParameterCount + 3;
         case WCXSettingsSectionNavigation: return 1;
         case WCXSettingsSectionCleanup: return 1;
-        case WCXSettingsSectionDiagnostics: return 1;
+        case WCXSettingsSectionDiagnostics: return WCXDiagRowCount;
         case WCXSettingsSectionAbout: return WCXAboutRowCount;
         default: return 0;
     }
@@ -72,7 +88,7 @@ BOOL WCXSettingsMethodsAreLocal(void) {
         case WCXSettingsSectionGlass: return @"底栏玻璃";
         case WCXSettingsSectionNavigation: return @"导航增强";
         case WCXSettingsSectionCleanup: return @"界面净化";
-        case WCXSettingsSectionDiagnostics: return @"适配诊断";
+        case WCXSettingsSectionDiagnostics: return @"日志与适配诊断";
         case WCXSettingsSectionAbout: return @"关于与支持";
         default: return nil;
     }
@@ -89,7 +105,10 @@ BOOL WCXSettingsMethodsAreLocal(void) {
         return @"在支持的页面中，从屏幕中间向右滑动返回上一页。需要 iOS 26 或更高版本（当前系统低于 iOS 26，开启后仅保留设置，不改动宿主返回行为）。";
     }
     if (section == WCXSettingsSectionCleanup) {
-        return @"隐藏会话列表底部的邀请入口。该开关独立于底栏玻璃与内容区返回。若当前微信版本结构变化未匹配，可点击下方适配诊断导出脱敏结构报告。";
+        return @"隐藏会话列表底部的邀请入口。该开关独立于底栏玻璃与内容区返回。若当前微信版本结构变化未匹配，可直接使用下方日志导出脱敏结构报告。";
+    }
+    if (section == WCXSettingsSectionDiagnostics) {
+        return @"日志保存在应用缓存目录并自动轮转（上限约 4 MB），记录配置、底栏玻璃、内容区返回、邀请入口结构及生命周期事件，不采集聊天正文、联系人、手机号或账号标识。";
     }
     return nil;
 }
@@ -116,20 +135,45 @@ BOOL WCXSettingsMethodsAreLocal(void) {
         return cell;
     }
 
-    if (indexPath.section == WCXSettingsSectionDiagnostics) {
-        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-        cell.textLabel.text = @"查看 / 复制适配诊断报告";
-        cell.detailTextLabel.text = @"按需采集系统与界面结构摘要，不含聊天正文、联系人、手机号或账号标识";
-        cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-        cell.detailTextLabel.numberOfLines = 0;
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        return cell;
-    }
-
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     cell.detailTextLabel.numberOfLines = 0;
+
+    if (indexPath.section == WCXSettingsSectionDiagnostics) {
+        switch (indexPath.row) {
+            case WCXDiagRowLoggingSwitch: {
+                cell.selectionStyle = UITableViewCellSelectionStyleNone;
+                cell.textLabel.text = @"记录运行日志";
+                cell.detailTextLabel.text = @"持久化记录全部插件模块状态、手势与界面结构事件";
+                UISwitch *toggle = [UISwitch new];
+                toggle.tag = WCXToggleLoggingEnabled;
+                toggle.on = WCXConfigLoggingEnabled();
+                [toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
+                cell.accessoryView = toggle;
+                return cell;
+            }
+            case WCXDiagRowViewLogs:
+                cell.textLabel.text = @"查看日志与诊断详情";
+                cell.detailTextLabel.text = WCXDiagFormattedStorageSummary();
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                return cell;
+            case WCXDiagRowExportLogs:
+                cell.textLabel.text = @"导出日志文件 (.log)";
+                cell.detailTextLabel.text = @"通过系统分享导出完整脱敏日志与界面结构快照";
+                cell.textLabel.textColor = self.view.tintColor;
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                return cell;
+            case WCXDiagRowClearLogs:
+                cell.textLabel.text = @"清空日志";
+                cell.detailTextLabel.text = @"删除内存与本地缓存的全部 WeChatX 日志";
+                cell.textLabel.textColor = UIColor.systemRedColor;
+                return cell;
+            default:
+                return cell;
+        }
+    }
+
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
 
     if (indexPath.section == WCXSettingsSectionNavigation) {
         cell.textLabel.text = @"原生内容区右滑返回";
@@ -197,6 +241,9 @@ BOOL WCXSettingsMethodsAreLocal(void) {
         case WCXToggleHideInviteFriendEnabled:
             WCXConfigSetHideInviteFriendEnabled(sender.on);
             break;
+        case WCXToggleLoggingEnabled:
+            WCXConfigSetLoggingEnabled(sender.on);
+            break;
         default:
             break;
     }
@@ -210,25 +257,6 @@ BOOL WCXSettingsMethodsAreLocal(void) {
     cell.detailTextLabel.text = WCXConfigGlassDisplayValue(p, sender.value);
 }
 
-- (void)wcx_presentDiagnosticsReport {
-    NSString *report = WCXDiagBuildSanitizedReport();
-    NSString *preview = report.length > 1400 ? [[report substringToIndex:1400] stringByAppendingString:@"\n...(完整内容请点击复制)"] : report;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"WeChatX 适配诊断"
-                                                                   message:preview
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"复制完整报告" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        (void)action;
-        UIPasteboard.generalPasteboard.string = report;
-        [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"清空日志缓存" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        (void)action;
-        WCXDiagClearEvents();
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == WCXSettingsSectionGlass && indexPath.row == WCXGlassParameterCount + 2) {
@@ -237,7 +265,29 @@ BOOL WCXSettingsMethodsAreLocal(void) {
         return;
     }
     if (indexPath.section == WCXSettingsSectionDiagnostics) {
-        [self wcx_presentDiagnosticsReport];
+        if (indexPath.row == WCXDiagRowViewLogs) {
+            WCXLogViewerViewController *viewer = [WCXLogViewerViewController new];
+            if (self.navigationController) {
+                [self.navigationController pushViewController:viewer animated:YES];
+            } else {
+                UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:viewer];
+                [self presentViewController:nav animated:YES completion:nil];
+            }
+        } else if (indexPath.row == WCXDiagRowExportLogs) {
+            WCXPresentLogExportSheet(self, [tableView cellForRowAtIndexPath:indexPath], nil);
+        } else if (indexPath.row == WCXDiagRowClearLogs) {
+            UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"清空全部日志"
+                                                                             message:@"将清空内存缓存和本地持久化日志文件，是否继续？"
+                                                                      preferredStyle:UIAlertControllerStyleAlert];
+            [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [confirm addAction:[UIAlertAction actionWithTitle:@"清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+                (void)action;
+                WCXDiagClearEvents();
+                [tableView reloadSections:[NSIndexSet indexSetWithIndex:WCXSettingsSectionDiagnostics]
+                         withRowAnimation:UITableViewRowAnimationNone];
+            }]];
+            [self presentViewController:confirm animated:YES completion:nil];
+        }
         return;
     }
     if (indexPath.section == WCXSettingsSectionAbout) {

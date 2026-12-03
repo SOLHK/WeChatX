@@ -1,4 +1,5 @@
 #import "WCXConfig.h"
+#import "WCXDiagnostics.h"
 #import <math.h>
 
 NSNotificationName const WCXConfigDidChangeNotification = @"com.solhk.wechatx.configDidChange";
@@ -6,6 +7,7 @@ NSString *const WCXConfigChangedScopeKey = @"scope";
 NSString *const WCXConfigScopeGlass = @"glass";
 NSString *const WCXConfigScopeContentPop = @"contentPop";
 NSString *const WCXConfigScopeInviteHide = @"inviteHide";
+NSString *const WCXConfigScopeLogging = @"logging";
 NSString *const WCXConfigScopeAll = @"all";
 
 static NSString *const kWCXMigrationDoneKey = @"com.solhk.wechatx.migration.legacyGlassV1";
@@ -18,6 +20,7 @@ static NSString *const kWCXGlassBlurKey = @"com.solhk.wechatx.glass.blur";
 
 static NSString *const kWCXContentPopEnabledKey = @"com.solhk.wechatx.nav.contentPopEnabled";
 static NSString *const kWCXHideInviteFriendEnabledKey = @"com.solhk.wechatx.ui.hideInviteFriendEnabled";
+static NSString *const kWCXLoggingEnabledKey = @"com.solhk.wechatx.diag.loggingEnabled";
 
 static NSString *const kLegacyGlassEnabledKey = @"com.mjh.wctabbarglass.enabled";
 static NSString *const kLegacyGlassHideLargeTextKey = @"com.mjh.wctabbarglass.hideLargeText";
@@ -61,16 +64,22 @@ void WCXConfigEnsureMigrated(void) {
             kLegacyGlassTransparencyKey: kWCXGlassTransparencyKey,
             kLegacyGlassBlurKey: kWCXGlassBlurKey,
         };
+        NSMutableArray<NSString *> *migrated = [NSMutableArray array];
         for (NSString *legacyKey in legacyToNew) {
             NSString *newKey = legacyToNew[legacyKey];
             if ([defaults objectForKey:newKey] == nil) {
                 id legacyValue = [defaults objectForKey:legacyKey];
                 if (legacyValue != nil) {
                     [defaults setObject:legacyValue forKey:newKey];
+                    [migrated addObject:newKey];
                 }
             }
         }
         [defaults setBool:YES forKey:kWCXMigrationDoneKey];
+        if (migrated.count > 0) {
+            WCXDiagLog(@"config", @"legacy-migration", 0, @"migrated %lu legacy WCTabBarGlass keys: [%@]",
+                       (unsigned long)migrated.count, [migrated componentsJoinedByString:@", "]);
+        }
     });
 }
 
@@ -82,6 +91,7 @@ BOOL WCXConfigGlassEnabled(void) {
 void WCXConfigSetGlassEnabled(BOOL enabled) {
     WCXConfigEnsureMigrated();
     [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kWCXGlassEnabledKey];
+    WCXDiagLog(@"config", nil, 0, @"set glassEnabled=%@", enabled ? @"ON" : @"OFF");
     WCXPostConfigChange(WCXConfigScopeGlass);
 }
 
@@ -93,6 +103,7 @@ BOOL WCXConfigHideTabLabels(void) {
 void WCXConfigSetHideTabLabels(BOOL hidden) {
     WCXConfigEnsureMigrated();
     [NSUserDefaults.standardUserDefaults setBool:hidden forKey:kWCXGlassHideLargeTextKey];
+    WCXDiagLog(@"config", nil, 0, @"set hideTabLabels=%@", hidden ? @"ON" : @"OFF");
     WCXPostConfigChange(WCXConfigScopeGlass);
 }
 
@@ -128,6 +139,7 @@ void WCXConfigSetGlassValue(WCXGlassParameter parameter, CGFloat value) {
     NSString *key = WCXGlassKey(parameter);
     if (key) {
         [NSUserDefaults.standardUserDefaults setFloat:(float)clamped forKey:key];
+        WCXDiagLog(@"config", key, 0.35, @"set %@=%.3f (%@)", key, clamped, WCXConfigGlassDisplayValue(parameter, (CGFloat)clamped));
         WCXPostConfigChange(WCXConfigScopeGlass);
     }
 }
@@ -150,6 +162,10 @@ void WCXConfigResetGlassDefaults(void) {
         if (key) [defaults removeObjectForKey:key];
     }
     [defaults removeObjectForKey:kWCXGlassHideLargeTextKey];
+    WCXDiagLog(@"config", nil, 0, @"reset glass defaults (preserved glassEnabled=%@, contentPop=%@, hideInvite=%@)",
+               WCXConfigGlassEnabled() ? @"ON" : @"OFF",
+               WCXConfigContentPopEnabled() ? @"ON" : @"OFF",
+               WCXConfigHideInviteFriendEnabled() ? @"ON" : @"OFF");
     WCXPostConfigChange(WCXConfigScopeGlass);
 }
 
@@ -161,6 +177,7 @@ BOOL WCXConfigContentPopEnabled(void) {
 void WCXConfigSetContentPopEnabled(BOOL enabled) {
     WCXConfigEnsureMigrated();
     [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kWCXContentPopEnabledKey];
+    WCXDiagLog(@"config", nil, 0, @"set contentPopEnabled=%@", enabled ? @"ON" : @"OFF");
     WCXPostConfigChange(WCXConfigScopeContentPop);
 }
 
@@ -172,5 +189,26 @@ BOOL WCXConfigHideInviteFriendEnabled(void) {
 void WCXConfigSetHideInviteFriendEnabled(BOOL enabled) {
     WCXConfigEnsureMigrated();
     [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kWCXHideInviteFriendEnabledKey];
+    WCXDiagLog(@"config", nil, 0, @"set hideInviteFriendEnabled=%@", enabled ? @"ON" : @"OFF");
     WCXPostConfigChange(WCXConfigScopeInviteHide);
+}
+
+BOOL WCXConfigLoggingEnabled(void) {
+    WCXConfigEnsureMigrated();
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id saved = [defaults objectForKey:kWCXLoggingEnabledKey];
+    if (saved == nil) return YES; // Default ON in beta builds so startup and runtime behavior are captured immediately.
+    return [defaults boolForKey:kWCXLoggingEnabledKey];
+}
+
+void WCXConfigSetLoggingEnabled(BOOL enabled) {
+    WCXConfigEnsureMigrated();
+    if (!enabled) {
+        WCXDiagLog(@"config", nil, 0, @"set loggingEnabled=OFF");
+    }
+    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kWCXLoggingEnabledKey];
+    if (enabled) {
+        WCXDiagLog(@"config", nil, 0, @"set loggingEnabled=ON");
+    }
+    WCXPostConfigChange(WCXConfigScopeLogging);
 }

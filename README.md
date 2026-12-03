@@ -49,6 +49,15 @@
   - 支持主线程即时生效与关闭后按宿主当前实际状态恢复；若宿主已不再显示该入口，绝不根据旧缓存重新制造入口。
   - **若当前运行微信版本已将该入口重构出 `m_inviteFriendFooterView` / `tableFooterView`**：插件不会猜测删除未知视图，而是记录未匹配原因。用户可进入 `WeChatX` -> `适配诊断` -> `查看 / 复制适配诊断报告`，按需导出**严格脱敏**的结构摘要（仅包含微信/iOS 版本、`NewMainFrameViewController` 及 `tableFooterView`/末尾 section footer/底部同级候选视图的类名、父视图链、frame、约束摘要、控件 action 与锚点命中布尔标记；**不含**聊天正文、联系人、手机号、账号标识或截图）。
 
+### 4. 运行日志记录与导出（WeChatX 新增）
+
+- **设置位置**：`WeChatX` -> `日志与适配诊断`
+  - **记录运行日志**（开关，Beta 版默认开启，可随时关闭）：通过后台串行 I/O 队列将插件全模块事件持久化写入应用缓存目录 `Library/Caches/WeChatX/Logs/wechatx.log`（满 2 MB 自动单次轮转至 `wechatx.prev.log`，磁盘总上限约 4 MB，不阻塞主线程、不逐帧刷屏）。
+  - **记录范围**：涵盖插件启动/初始化与权限校验（`core`/`session`）、旧配置迁移与开关/参数变更（`config`/`settings`）、前后台生命周期（`lifecycle`）、底栏玻璃安装/恢复/横滑与转场快照（`glass`）、原生内容区返回的适用性判断/门控拦截/放行/手势状态与转场完成（`contentPop`）、主会话列表邀请入口生命周期/命中或未匹配原因与脱敏结构树快照（`inviteHide`/`inviteStruct`）。
+  - **查看日志与诊断详情**：内置等宽字体滚动查看器（支持刷新、复制、清空、右上角一键导出）。
+  - **导出日志文件 (.log)**：合并实时脱敏结构快照与完整持久化日志历史，生成 `WeChatX-Log-YYYYMMDD-HHmmss.log` 并拉起系统原生 `UIActivityViewController` 分享面板（支持 AirDrop、存储到“文件”等）。
+  - **隐私边界**：日志与导出文件均严格脱敏，**不采集**聊天正文、联系人、手机号、账号标识或截图。
+
 ---
 
 ## 模块结构
@@ -60,11 +69,12 @@
 | `Tweak.x` | 底栏玻璃核心逻辑、设置入口注册、导航/主界面生命周期钩子与 `%ctor` 初始化（开发构建跳过 `P_TRACED` 便于调试） |
 | `WCXConfig.h/.m` | 稳定配置键、旧 `com.mjh.wctabbarglass.*` 无损迁移、分作用域变更通知 |
 | `WCXSettingsViewController.h/.m` | `WeChatX` 统一设置页及同 dylib `WCXSettingsMethodsAreLocal()` 校验 |
+| `WCXLogViewerViewController.h/.m` | 运行日志/诊断滚动查看器与系统原生 `.log` 分享导出面板 |
 | `WCXAboutSection.h/.m` | 关于与支持页（明确区分上游原作者 Junhong 与二改维护者 SOLHK，完整保留原作者赞赏与越狱源信息） |
 | `WCGSupportPanel.h/.m`、`WCGWechatRewardCode.h` | 保留自上游原作者的微信赞赏支持面板与数据 |
 | `WCXContentPopManager.h/.m` | 功能 A：iOS 26+ 原生内容区右滑返回状态管理、适用性判断与门控协调 |
 | `WCXInviteHideManager.h/.m` | 功能 B：主会话列表邀请入口保守识别、隐藏/恢复与按需脱敏结构诊断 |
-| `WCXDiagnostics.h/.m` | 限频、有界缓冲、隐私安全的诊断日志与报告汇总 |
+| `WCXDiagnostics.h/.m` | 全模块限频日志、2 MB×2 自动轮转持久化文件存储、脱敏结构诊断与 `.log` 导出 |
 | `Artwork.S`、`Artwork/Rim.png` | 上游玻璃边框资源 |
 
 ---

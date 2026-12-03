@@ -466,12 +466,21 @@ static BOOL WCXEvaluateNavigationEligibility(UINavigationController *nav, UIGest
     NSString *vetoReason = nil;
     if (!touch || [self wcx_shouldVetoTouch:touch event:event reason:&vetoReason]) {
         if (vetoReason.length) {
-            WCXDiagLog(@"contentPop", [@"veto:" stringByAppendingString:vetoReason], 2.0,
-                       @"veto contentPop (%@) on %@", vetoReason, NSStringFromClass(self.ownerNav.topViewController.class));
+            WCXDiagLog(@"contentPop", [@"veto:" stringByAppendingString:vetoReason], 0.5,
+                       @"gate veto (%@) on nav=%@ top=%@ hit=%@",
+                       vetoReason,
+                       NSStringFromClass(self.ownerNav.class),
+                       NSStringFromClass(self.ownerNav.topViewController.class),
+                       NSStringFromClass(touch.view.class));
         }
         self.state = UIGestureRecognizerStateRecognized;
         return;
     }
+    WCXDiagLog(@"contentPop", @"gate-allow", 1.0,
+               @"gate allow native contentPop on nav=%@ top=%@ hit=%@",
+               NSStringFromClass(self.ownerNav.class),
+               NSStringFromClass(self.ownerNav.topViewController.class),
+               NSStringFromClass(touch.view.class));
     // Not a conflict zone: fail immediately so native interactiveContentPopGestureRecognizer starts with zero latency.
     self.state = UIGestureRecognizerStateFailed;
 }
@@ -524,6 +533,8 @@ static BOOL WCXEvaluateNavigationEligibility(UINavigationController *nav, UIGest
 
 - (void)restoreHostBehavior {
     UIGestureRecognizer *rec = self.trackedRecognizer ?: WCXSystemContentPopRecognizer(self.nav);
+    BOOL hadMod = self.pluginModifiedEnabled;
+    BOOL origEnabled = self.hostOriginalEnabled;
     [self detachGate];
     [self detachObserverFromRecognizer:rec];
     if (rec) {
@@ -534,6 +545,16 @@ static BOOL WCXEvaluateNavigationEligibility(UINavigationController *nav, UIGest
             }
         }
     }
+    if (hadMod || rec) {
+        WCXDiagLog(@"contentPop",
+                   [NSString stringWithFormat:@"restore:%p", (__bridge void *)self.nav],
+                   1.0,
+                   @"restored nav=%@ rec=%@ pluginModified=%@ restoredEnabled=%@",
+                   NSStringFromClass(self.nav.class),
+                   rec ? NSStringFromClass(rec.class) : @"nil",
+                   hadMod ? @"YES" : @"NO",
+                   origEnabled ? @"YES" : @"NO");
+    }
     self.pluginModifiedEnabled = NO;
     self.hasRecordedHostBaseline = NO;
     self.trackedRecognizer = nil;
@@ -541,18 +562,46 @@ static BOOL WCXEvaluateNavigationEligibility(UINavigationController *nav, UIGest
     self.lastDecisionReason = @"disabled-restored";
 }
 
+static NSString *WCXGestureStateName(UIGestureRecognizerState st) {
+    switch (st) {
+        case UIGestureRecognizerStatePossible: return @"Possible";
+        case UIGestureRecognizerStateBegan: return @"Began";
+        case UIGestureRecognizerStateChanged: return @"Changed";
+        case UIGestureRecognizerStateEnded: return @"Ended";
+        case UIGestureRecognizerStateCancelled: return @"Cancelled";
+        case UIGestureRecognizerStateFailed: return @"Failed";
+        default: return @"Unknown";
+    }
+}
+
 - (void)wcx_handleContentPopState:(UIGestureRecognizer *)recognizer {
     UIGestureRecognizerState st = recognizer.state;
+    UINavigationController *nav = self.nav;
+    if (st == UIGestureRecognizerStateBegan || st == UIGestureRecognizerStateEnded ||
+        st == UIGestureRecognizerStateCancelled || st == UIGestureRecognizerStateFailed) {
+        WCXDiagLog(@"contentPop", nil, 0,
+                   @"gesture %@ state=%@ nav=%@ depth=%lu top=%@",
+                   NSStringFromClass(recognizer.class),
+                   WCXGestureStateName(st),
+                   NSStringFromClass(nav.class),
+                   (unsigned long)nav.viewControllers.count,
+                   NSStringFromClass(nav.topViewController.class));
+    }
     if (st != UIGestureRecognizerStateEnded && st != UIGestureRecognizerStateCancelled) {
         return;
     }
-    UINavigationController *nav = self.nav;
     if (!nav) return;
     __weak UINavigationController *weakNav = nav;
     id<UIViewControllerTransitionCoordinator> tc = nav.transitionCoordinator;
     if (tc) {
         [tc animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
             UINavigationController *strongNav = weakNav;
+            WCXDiagLog(@"contentPop", nil, 0,
+                       @"transitionCoordinator finished cancelled=%@ nav=%@ depth=%lu top=%@",
+                       ctx.isCancelled ? @"YES" : @"NO",
+                       NSStringFromClass(strongNav.class),
+                       (unsigned long)strongNav.viewControllers.count,
+                       NSStringFromClass(strongNav.topViewController.class));
             if (strongNav) {
                 WCXContentPopSyncNavigationController(strongNav, ctx.isCancelled ? @"contentPop-cancelled" : @"contentPop-completed");
             }

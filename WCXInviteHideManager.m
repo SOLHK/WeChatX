@@ -436,6 +436,8 @@ static void WCXRestoreIfNeeded(WCXInviteHideState *state, UITableView *tableView
 
 #pragma mark - Sync Entry Points
 
+static NSString *WCXInviteHideDiagnosticSection(void);
+
 static void WCXSyncMainFrameOnMain(UIViewController *vc, NSString *reason) {
     if (!vc) return;
     WCXTrackMainFrame(vc);
@@ -445,6 +447,16 @@ static void WCXSyncMainFrameOnMain(UIViewController *vc, NSString *reason) {
     WCXInviteHideState *state = WCXInviteStateForVC(vc, enabled || tableView != nil);
     if (!state) return;
 
+    WCXDiagLog(@"inviteHide",
+               [NSString stringWithFormat:@"sync:%@:%@", reason ?: @"-", enabled ? @"ON" : @"OFF"],
+               1.0,
+               @"sync(%@) vc=%@ enabled=%@ tableView=%@ footer=%@",
+               reason ?: @"-",
+               NSStringFromClass(vc.class),
+               enabled ? @"ON" : @"OFF",
+               tableView ? NSStringFromClass(tableView.class) : @"nil",
+               tableView.tableFooterView ? NSStringFromClass(tableView.tableFooterView.class) : @"nil");
+
     if (tableView) {
         if (state.trackedTableView && state.trackedTableView != tableView) {
             // TableView was recreated (e.g., rebuild or account switch): discard stale hidden view tracking.
@@ -452,6 +464,7 @@ static void WCXSyncMainFrameOnMain(UIViewController *vc, NSString *reason) {
             state.isCurrentlyHidden = NO;
             state.hiddenTargetView = nil;
             state.adjustedSharedFooterHeight = NO;
+            WCXDiagLog(@"inviteHide", nil, 0, @"tableView instance changed -> cleared previous hidden target state");
         }
         state.trackedTableView = tableView;
         WCXWeakVCBox *ownerBox = objc_getAssociatedObject(tableView, &kWCXTableOwnerMainFrameKey);
@@ -464,6 +477,15 @@ static void WCXSyncMainFrameOnMain(UIViewController *vc, NSString *reason) {
 
     if (!enabled) {
         WCXRestoreIfNeeded(state, tableView);
+        if ([reason isEqualToString:@"mainFrame-viewDidAppear"] ||
+            [reason isEqualToString:@"mainFrame-initFooterView"] ||
+            [reason isEqualToString:@"tableView-setTableFooterView"]) {
+            WCXDiagLogMultiline(@"inviteStruct",
+                                [NSString stringWithFormat:@"struct:%@:%p", reason, (__bridge void *)tableView.tableFooterView],
+                                8.0,
+                                [NSString stringWithFormat:@"MainFrame sanitized structure snapshot (trigger=%@, switch=OFF):", reason],
+                                WCXInviteHideDiagnosticSection());
+        }
         return;
     }
 
@@ -495,8 +517,19 @@ static void WCXSyncMainFrameOnMain(UIViewController *vc, NSString *reason) {
                                  ivarView ? NSStringFromClass(ivarView.class) : @"nil",
                                  tableView.tableFooterView ? NSStringFromClass(tableView.tableFooterView.class) : @"nil",
                                  reason ?: @"-"];
-        WCXDiagLog(@"inviteHide", @"unmatched", 10.0,
+        WCXDiagLog(@"inviteHide", @"unmatched", 5.0,
                    @"invite entry not verified on current host: %@", state.lastMatchDetail);
+    }
+
+    if ([reason isEqualToString:@"mainFrame-viewDidAppear"] ||
+        [reason isEqualToString:@"mainFrame-initFooterView"] ||
+        [reason isEqualToString:@"tableView-setTableFooterView"] ||
+        [reason isEqualToString:@"config-changed"]) {
+        WCXDiagLogMultiline(@"inviteStruct",
+                            [NSString stringWithFormat:@"struct-on:%@:%p", reason, (__bridge void *)tableView.tableFooterView],
+                            8.0,
+                            [NSString stringWithFormat:@"MainFrame sanitized structure snapshot (trigger=%@, switch=ON):", reason],
+                            WCXInviteHideDiagnosticSection());
     }
 }
 

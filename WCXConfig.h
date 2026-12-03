@@ -16,6 +16,7 @@ FOUNDATION_EXPORT NSString *const WCXConfigChangedScopeKey;
 FOUNDATION_EXPORT NSString *const WCXConfigScopeGlass;
 FOUNDATION_EXPORT NSString *const WCXConfigScopeContentPop;
 FOUNDATION_EXPORT NSString *const WCXConfigScopeInviteHide;
+FOUNDATION_EXPORT NSString *const WCXConfigScopeLogging;
 FOUNDATION_EXPORT NSString *const WCXConfigScopeAll;
 
 void WCXConfigEnsureMigrated(void);
@@ -39,3 +40,6 @@ void WCXConfigSetContentPopEnabled(BOOL enabled);
 
 BOOL WCXConfigHideInviteFriendEnabled(void);
 void WCXConfigSetHideInviteFriendEnabled(BOOL enabled);
+
+BOOL WCXConfigLoggingEnabled(void);
+void WCXConfigSetLoggingEnabled(BOOL enabled);

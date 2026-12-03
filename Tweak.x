@@ -339,6 +339,7 @@ static BOOL WCGSystemLayout(WCTabBarView *host, BOOL enabled) {
             for (UIView *v in bridge.hidden) v.hidden = [bridge.hidden objectForKey:v].boolValue;
             host.backgroundColor = bridge.background;
             objc_setAssociatedObject(host,&WCNativeBridgeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            WCXDiagLog(@"glass", @"native-restored", 1.0, @"iOS 26 native glass tab bar removed & host restored (%@)", NSStringFromClass(host.class));
         }
         return YES;
     }
@@ -358,6 +359,10 @@ static BOOL WCGSystemLayout(WCTabBarView *host, BOOL enabled) {
         bridge.bar.backgroundColor = UIColor.clearColor;
         objc_setAssociatedObject(host,&WCNativeBridgeKey,bridge,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         host.backgroundColor = UIColor.clearColor;
+        WCXDiagLog(@"glass", @"native-installed", 1.0,
+                   @"iOS 26 native glass tab bar installed on %@ frame=(%.1f,%.1f,%.1f,%.1f) items=%lu",
+                   NSStringFromClass(host.class), targetFrame.origin.x, targetFrame.origin.y,
+                   targetFrame.size.width, targetFrame.size.height, (unsigned long)host.items.count);
     }
     bridge.refreshing = YES;
     BOOL geometryChanged = fabs(CGRectGetMinX(bridge.bar.frame) - CGRectGetMinX(targetFrame)) > 0.5 ||
@@ -625,6 +630,9 @@ static void WCLayout(UIView *bar);
         }
         self.settling = YES;
         if (pan.state == UIGestureRecognizerStateEnded) [self wcg_selectTabAtIndex:finalIndex];
+        WCXDiagLog(@"glass", @"tab-pan-end", 0.3, @"tab bar drag %@ -> targetIndex=%lu (count=%lu)",
+                   pan.state == UIGestureRecognizerStateEnded ? @"ended" : @"cancelled",
+                   (unsigned long)finalIndex, (unsigned long)self.itemCount);
         if ([bar isKindOfClass:UITabBar.class]) {
             UITabBar *system = (UITabBar *)bar;
             finalIndex = [system.items indexOfObjectIdenticalTo:system.selectedItem];
@@ -680,11 +688,15 @@ static void WCLayout(UIView *bar) {
         [state.wash removeFromSuperlayer];
         [state.plate removeFromSuperview];
         objc_setAssociatedObject(bar,&WCStateKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        WCXDiagLog(@"glass", @"faux-restored", 1.0, @"faux glass removed & host restored on %@", NSStringFromClass(bar.class));
         return;
     }
     if (!bar.window && !snapshot) return;
     if (!state) {
         state = [WCGlassState new];
+        WCXDiagLog(@"glass", @"faux-installed", 1.0, @"faux glass installed on %@ snapshot=%@ bounds=(%.1f,%.1f)",
+                   NSStringFromClass(bar.class), snapshot ? @"YES" : @"NO",
+                   CGRectGetWidth(bar.bounds), CGRectGetHeight(bar.bounds));
         state.bar = bar;
         state.updating = YES;
         state.displayedIndex = NSNotFound;
@@ -1004,6 +1016,8 @@ static void WCRefreshAfterActivation(void) {
         else break;
     }
     UINavigationController *nav = [top isKindOfClass:UINavigationController.class] ? (UINavigationController *)top : top.navigationController;
+    WCXDiagLog(@"settings", nil, 0, @"2-finger long press on %@ (nav=%@ top=%@)",
+               NSStringFromClass(self.class), NSStringFromClass(nav.class), NSStringFromClass(top.class));
     if (nav && ![nav.topViewController isKindOfClass:WCXSettingsViewController.class]) {
         [nav pushViewController:[WCXSettingsViewController new] animated:YES];
     }
@@ -1100,7 +1114,16 @@ static void WCConnectBar(UIView *bar) {
     if (objc_getAssociatedObject(bar,&WCBarSnapshotKey)) { WCLayout(bar); return; }
     if (bar.window) WCInvalidateBlur(objc_getAssociatedObject(bar,&WCStateKey));
     if (!WCBars) WCBars = [NSHashTable weakObjectsHashTable];
+    BOOL isNewBar = ![WCBars containsObject:bar];
     [WCBars addObject:bar];
+    if (isNewBar) {
+        WCXDiagLog(@"glass",
+                   [NSString stringWithFormat:@"connect:%p", (__bridge void *)bar],
+                   2.0,
+                   @"connected tab bar %@ inWindow=%@ bounds=(%.1f,%.1f) safeBottom=%.1f",
+                   NSStringFromClass(bar.class), bar.window ? @"YES" : @"NO",
+                   CGRectGetWidth(bar.bounds), CGRectGetHeight(bar.bounds), bar.safeAreaInsets.bottom);
+    }
     if (!objc_getAssociatedObject(bar,&WCGestureKey)) {
         UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:bar action:@selector(wc_openGlass:)];
         hold.numberOfTouchesRequired = 2;
@@ -1130,6 +1153,9 @@ static UIView *WCPrepareBarSnapshot(UIView *view, UIView *bar) {
     view.accessibilityElementsHidden = YES;
     // A transition view must be ready before attachment; the real bar may stay hidden throughout.
     WCLayout(view);
+    WCXDiagLog(@"glass", @"snapshot-styled", 2.0,
+               @"styled transition bar snapshot (%@ items=%lu selected=%lu)",
+               custom ? @"custom" : @"system", (unsigned long)context.itemCount, (unsigned long)context.selectedIndex);
     return view;
 }
 static UIImage *WCCaptureCompositedBar(UIView *bar) {
@@ -1329,6 +1355,28 @@ static UIImage *WCCaptureSidebarBar(UITabBarController *controller, UIView *requ
 }
 %end
 
+static NSString *WCXGlassDiagnosticSection(void) {
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"Glass Switch: %@ | HideTabLabels: %@ | SettingsLocal: %@\n",
+     WCXConfigGlassEnabled() ? @"ON" : @"OFF",
+     WCXConfigHideTabLabels() ? @"ON" : @"OFF",
+     WCXSettingsMethodsAreLocal() ? @"YES" : @"NO"];
+    NSArray<UIView *> *bars = WCBars.allObjects;
+    [out appendFormat:@"Tracked TabBars: %lu\n", (unsigned long)bars.count];
+    for (UIView *bar in bars) {
+        WCGSystemTabs *nativeBridge = objc_getAssociatedObject(bar, &WCNativeBridgeKey);
+        WCGlassState *fauxState = objc_getAssociatedObject(bar, &WCStateKey);
+        NSString *mode = nativeBridge ? @"native-iOS26" : (fauxState ? @"faux-glass" : @"host-default");
+        [out appendFormat:@"  - %@ | mode=%@ | inWindow=%@ | frame=(%.1f,%.1f,%.1f,%.1f) | safeBottom=%.1f\n",
+         NSStringFromClass(bar.class),
+         mode,
+         bar.window ? @"YES" : @"NO",
+         bar.frame.origin.x, bar.frame.origin.y, bar.frame.size.width, bar.frame.size.height,
+         bar.safeAreaInsets.bottom];
+    }
+    return out;
+}
+
 static BOOL WCRegisterSettings(void) {
     static BOOL registered;
     if (registered) return YES;
@@ -1340,6 +1388,7 @@ static BOOL WCRegisterSettings(void) {
     if (![manager respondsToSelector:add]) return NO;
     ((void (*)(id,SEL,id,id,id))objc_msgSend)(manager,add,@"WeChatX",WCXVersion,NSStringFromClass(WCXSettingsViewController.class));
     registered = YES;
+    WCXDiagLog(@"settings", @"register-wcpluginsmgr", 0, @"registered WeChatX (%@) in WCPluginsMgr", WCXVersion);
     return YES;
 }
 
@@ -1387,12 +1436,14 @@ static char WCGSettingsSectionKey;
             objc_setAssociatedObject(manager,&WCGSettingsSectionKey,section,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         [manager insertSection:section At:0];
+        WCXDiagLog(@"settings", @"fallback-newsetting", 5.0, @"inserted fallback WeChatX entry into NewSettingViewController");
     } else if (index == NSNotFound) return;
     [[manager getTableView] reloadData];
 }
 %new
 - (void)wcg_showTabGlassSettings {
     UINavigationController *nav = [(UIViewController *)self navigationController];
+    WCXDiagLog(@"settings", nil, 0, @"open WeChatX settings from NewSettingViewController (nav=%@)", NSStringFromClass(nav.class));
     if (![nav.topViewController isKindOfClass:WCXSettingsViewController.class]) [nav pushViewController:[WCXSettingsViewController new] animated:YES];
 }
 %end
@@ -1421,12 +1472,18 @@ static char WCGSettingsSectionKey;
     if (sysctl(keys,4,&process,&length,NULL,0) == 0 && (process.kp_proc.p_flag & P_TRACED)) return;
 #endif
     WCXConfigEnsureMigrated();
+    WCXDiagStartSession();
+    WCXDiagRegisterSectionProvider(@"Glass Tab Bar", ^NSString *{
+        return WCXGlassDiagnosticSection();
+    });
     WCXContentPopInitialize(^{
         WCXRefreshGlassTabBars();
     });
     WCXInviteHideInitialize();
+    BOOL nativeGroupInit = NO;
     if (@available(iOS 26.0,*)) {
         %init(WCGNativeDesign);
+        nativeGroupInit = YES;
     }
     %init;
     [NSNotificationCenter.defaultCenter addObserverForName:WCXConfigDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
@@ -1437,10 +1494,27 @@ static char WCGSettingsSectionKey;
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         (void)note;
+        WCXDiagLog(@"lifecycle", @"didBecomeActive", 1.0, @"UIApplicationDidBecomeActive");
         WCRefreshAfterActivation();
         WCXContentPopSyncAll(@"app-became-active");
         WCXInviteHideSyncAll(@"app-became-active");
     }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{ WCRegisterSettings(); });
-    WCXDiagLog(@"core", @"init", 0, @"WeChatX %@ initialized (settingsLocal=%@)", WCXVersion, WCXSettingsMethodsAreLocal() ? @"YES" : @"NO");
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        (void)note;
+        WCXDiagLog(@"lifecycle", @"willResignActive", 1.0, @"UIApplicationWillResignActive");
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        (void)note;
+        WCXDiagLog(@"lifecycle", @"didEnterBackground", 1.0, @"UIApplicationDidEnterBackground");
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        (void)note;
+        WCXDiagLog(@"lifecycle", @"willEnterForeground", 1.0, @"UIApplicationWillEnterForeground");
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        BOOL ok = WCRegisterSettings();
+        if (!ok) WCXDiagLog(@"settings", @"register-wcpluginsmgr-unavailable", 0, @"WCPluginsMgr unavailable; using NewSettingViewController / 2-finger long-press entry");
+    });
+    WCXDiagLog(@"core", @"init", 0, @"WeChatX %@ initialized (settingsLocal=%@, nativeGroup=%@)",
+               WCXVersion, WCXSettingsMethodsAreLocal() ? @"YES" : @"NO", nativeGroupInit ? @"YES" : @"NO");
 }
