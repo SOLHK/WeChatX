@@ -1,0 +1,8 @@
+Package: com.solhk.wechatx
+Name: WeChatX
+Version: 1.0.0~beta1
+Architecture: iphoneos-arm64
+Description: 基于 WCTabBarGlass 二改的微信增强插件：保留液态玻璃底栏，新增原生内容区右滑返回（iOS 26+）与邀请入口隐藏/适配诊断。
+Maintainer: SOLHK
+Author: SOLHK (based on WCTabBarGlass by Junhong / 5hux1n)
+Section: Tweaks
