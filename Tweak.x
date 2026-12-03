@@ -2,6 +2,7 @@
 #import <unistd.h>
 #import "WCGSupportPanel.h"
 #import "WCXConfig.h"
+#import "WCXContentPopManager.h"
 #import "WCXDiagnostics.h"
 #import "WCXSettingsViewController.h"
 #import <UIKit/UIKit.h>
@@ -466,6 +467,13 @@ static void WCGInspectItemContent(UIView *root, NSString *expectedTitle,
 static void WCLayout(UIView *bar);
 
 @implementation WCGlassState (WCGDrag)
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    if (gestureRecognizer == self.pan && WCXIsContentPopGestureRecognizer(otherGestureRecognizer)) {
+        return YES;
+    }
+    return NO;
+}
+
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if (gestureRecognizer != self.pan) return YES;
     UIView *bar = self.bar;
@@ -1001,14 +1009,55 @@ static void WCRefreshAfterActivation(void) {
 }
 @end
 
-%hook MMUINavigationController
+%hook UINavigationController
+- (void)viewDidLoad {
+    %orig;
+    WCXContentPopSyncNavigationController((UINavigationController *)self, @"nav-viewDidLoad");
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    WCXContentPopSyncNavigationController((UINavigationController *)self, @"nav-viewDidAppear");
+}
 - (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
-    UINavigationController *destination = WCGRewardDestination(controller);
-    if (destination && destination != (id)self) {
-        [destination pushViewController:controller animated:animated];
-        return;
+    if ([self isKindOfClass:NSClassFromString(@"MMUINavigationController")]) {
+        UINavigationController *destination = WCGRewardDestination(controller);
+        if (destination && destination != (id)self) {
+            [destination pushViewController:controller animated:animated];
+            return;
+        }
     }
     %orig;
+    WCXContentPopSyncAfterTransition((UINavigationController *)self, @"nav-push");
+}
+- (UIViewController *)popViewControllerAnimated:(BOOL)animated {
+    UIViewController *popped = %orig;
+    WCXContentPopSyncAfterTransition((UINavigationController *)self, @"nav-pop");
+    return popped;
+}
+- (NSArray<UIViewController *> *)popToViewController:(UIViewController *)viewController animated:(BOOL)animated {
+    NSArray<UIViewController *> *popped = %orig;
+    WCXContentPopSyncAfterTransition((UINavigationController *)self, @"nav-popToVC");
+    return popped;
+}
+- (NSArray<UIViewController *> *)popToRootViewControllerAnimated:(BOOL)animated {
+    NSArray<UIViewController *> *popped = %orig;
+    WCXContentPopSyncAfterTransition((UINavigationController *)self, @"nav-popToRoot");
+    return popped;
+}
+- (void)setViewControllers:(NSArray<UIViewController *> *)viewControllers animated:(BOOL)animated {
+    %orig;
+    WCXContentPopSyncAfterTransition((UINavigationController *)self, @"nav-setVCs");
+}
+%end
+
+%hook UIViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    if (!WCXConfigContentPopEnabled()) return;
+    UINavigationController *nav = [(UIViewController *)self navigationController];
+    if (nav && nav.topViewController == (UIViewController *)self) {
+        WCXContentPopSyncNavigationController(nav, @"topVC-viewDidAppear");
+    }
 }
 %end
 
@@ -1337,6 +1386,9 @@ static char WCGSettingsSectionKey;
     if (sysctl(keys,4,&process,&length,NULL,0) == 0 && (process.kp_proc.p_flag & P_TRACED)) return;
 #endif
     WCXConfigEnsureMigrated();
+    WCXContentPopInitialize(^{
+        WCXRefreshGlassTabBars();
+    });
     if (@available(iOS 26.0,*)) {
         %init(WCGNativeDesign);
     }
@@ -1350,6 +1402,7 @@ static char WCGSettingsSectionKey;
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         (void)note;
         WCRefreshAfterActivation();
+        WCXContentPopSyncAll(@"app-became-active");
     }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{ WCRegisterSettings(); });
     WCXDiagLog(@"core", @"init", 0, @"WeChatX %@ initialized (settingsLocal=%@)", WCXVersion, WCXSettingsMethodsAreLocal() ? @"YES" : @"NO");

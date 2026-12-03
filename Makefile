@@ -9,7 +9,7 @@ INSTALL_TARGET_PROCESSES = WeChat
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = WeChatX
-WeChatX_FILES = Tweak.x Artwork.S WCXConfig.m WCXDiagnostics.m WCXAboutSection.m WCGSupportPanel.m WCXSettingsViewController.m
+WeChatX_FILES = Tweak.x Artwork.S WCXConfig.m WCXDiagnostics.m WCXAboutSection.m WCGSupportPanel.m WCXSettingsViewController.m WCXContentPopManager.m
 WeChatX_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Werror=unguarded-availability-new
 ifneq ($(FINALPACKAGE),1)
 WeChatX_CFLAGS += -DWCX_DEV_BUILD=1
