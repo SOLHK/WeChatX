@@ -1,16 +1,14 @@
-#import <dlfcn.h>
-#import <ptrauth.h>
 #import <sys/sysctl.h>
 #import <unistd.h>
 #import "WCGSupportPanel.h"
+#import "WCXConfig.h"
+#import "WCXDiagnostics.h"
+#import "WCXSettingsViewController.h"
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
-#import "WCGAboutSection.h"
 
-static NSString *const WCEnabled = @"com.mjh.wctabbarglass.enabled";
-static NSString *const WCHideLargeText = @"com.mjh.wctabbarglass.hideLargeText";
 static char WCStateKey, WCGestureKey, WCBarSnapshotKey, WCCompositedSnapshotKey;
 static NSHashTable<UIView *> *WCBars;
 
@@ -94,112 +92,11 @@ static void WCUpdateBlur(WCGlassState *state, CGFloat fraction) {
     if (rebuild || state.blurAnimator.fractionComplete != fraction) state.blurAnimator.fractionComplete = fraction;
 }
 
-typedef NS_ENUM(NSInteger, WCParameter) { WCDuration, WCTransparency, WCBlur, WCParameterCount };
-static NSString *WCKey(WCParameter p) {
-    return @[@"com.mjh.wctabbarglass.duration", @"com.mjh.wctabbarglass.transparency", @"com.mjh.wctabbarglass.blur"][p];
-}
-static const float WCMinimum[] = {0, 0, 0};
-static const float WCMaximum[] = {0.6, 1, 1};
-static const float WCDefault[] = {0.4, 0.4, 0.6};
-static CGFloat WCValue(WCParameter p) {
-    id saved = [NSUserDefaults.standardUserDefaults objectForKey:WCKey(p)];
-    if (![saved respondsToSelector:@selector(doubleValue)]) return WCDefault[p];
-    double value = [saved doubleValue];
-    return isfinite(value) ? MIN(WCMaximum[p], MAX(WCMinimum[p], value)) : WCDefault[p];
-}
-static NSString *WCDisplay(WCParameter p, CGFloat value) {
-    if (p == WCTransparency || p == WCBlur) return [NSString stringWithFormat:@"%.0f%%",value*100];
-    if (p == WCDuration) return [NSString stringWithFormat:@"%.0f ms",value*1000];
-    return [NSString stringWithFormat:@"%.0f pt",value];
-}
 static void WCRefresh(void);
-@interface WCGlassSettings : UITableViewController
-@end
-@implementation WCGlassSettings
-- (instancetype)init { return [self initWithStyle:UITableViewStyleInsetGrouped]; }
-- (void)viewDidLoad { [super viewDidLoad]; self.title = @"微信底栏玻璃"; }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section ? WCGAboutRowCount : WCParameterCount+3;
-}
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return section ? @"关于与支持" : @"外观"; }
-- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section { return section ? WCGAboutFooterView() : nil; }
-- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section { return section ? WCGAboutFooterHeight() : 12; }
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)index {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:index.section ? UITableViewCellStyleValue1 : UITableViewCellStyleSubtitle reuseIdentifier:nil];
-    if (index.section) {
-        cell.textLabel.text = WCGAboutTitle(index.row);
-        cell.detailTextLabel.text = WCGAboutSubtitle(index.row);
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        return cell;
-    }
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    if (index.row == 0 || index.row == 1) {
-        BOOL isHideLarge = index.row == 1;
-        cell.textLabel.text = isHideLarge ? @"隐藏底栏文字标签" : @"启用底栏玻璃";
-        UISwitch *toggle = [UISwitch new];
-        toggle.tag = index.row;
-        toggle.on = [NSUserDefaults.standardUserDefaults boolForKey:isHideLarge ? WCHideLargeText : WCEnabled];
-        [toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = toggle;
-    } else if (index.row == WCParameterCount+2) {
-        cell.textLabel.text = @"恢复默认参数";
-        cell.textLabel.textColor = self.view.tintColor;
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    } else {
-        WCParameter p = (WCParameter)(index.row-2);
-        cell.textLabel.text = @[@"换页动画时长",@"玻璃透明度",@"模糊程度"][p];
-        cell.detailTextLabel.text = WCDisplay(p,WCValue(p));
-        UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0,0,132,36)];
-        slider.minimumValue = WCMinimum[p]; slider.maximumValue = WCMaximum[p];
-        slider.value = WCValue(p);
-        slider.tag = p;
-        slider.accessibilityLabel = cell.textLabel.text;
-        [slider addTarget:self action:@selector(slider:) forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = slider;
-    }
-    return cell;
-}
-- (void)toggle:(UISwitch *)sender {
-    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:sender.tag == 1 ? WCHideLargeText : WCEnabled];
-    WCRefresh();
-}
-- (void)slider:(UISlider *)sender {
-    WCParameter p = (WCParameter)sender.tag;
-    [NSUserDefaults.standardUserDefaults setFloat:sender.value forKey:WCKey(p)];
-    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:p+2 inSection:0]];
-    cell.detailTextLabel.text = WCDisplay(p,sender.value);
-    WCRefresh();
-}
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)index {
-    [tableView deselectRowAtIndexPath:index animated:YES];
-    if (!index.section && index.row == WCParameterCount+2) {
-        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        for (WCParameter p=WCDuration; p<WCParameterCount; p++) [defaults removeObjectForKey:WCKey(p)];
-        [defaults removeObjectForKey:WCHideLargeText];
-        [defaults removeObjectForKey:@"com.mjh.wctabbarglass.inset"];
-        [defaults removeObjectForKey:@"com.mjh.wctabbarglass.lensWidth"];
-        WCRefresh();
-        [tableView reloadData];
-    }
-    if (index.section) WCGAboutHandleTapFromView(index.row,self,[tableView cellForRowAtIndexPath:index]);
-}
-@end
 
 static void WCHideDecoration(WCGlassState *state, UIView *view) {
     if (![state.backgrounds objectForKey:view]) [state.backgrounds setObject:@(view.hidden) forKey:view];
     if (!view.hidden) view.hidden = YES;
-}
-
-// Check plugin-owned entry points only. Host and other tweak implementations may change independently.
-static BOOL WCSettingsMethodsAreLocal(void) {
-    Dl_info plugin, method;
-    if (!dladdr(ptrauth_strip(&WCSettingsMethodsAreLocal,ptrauth_key_function_pointer),&plugin)) return NO;
-    for (NSString *name in @[@"slider:",@"toggle:",@"tableView:didSelectRowAtIndexPath:"]) {
-        IMP imp = class_getMethodImplementation(WCGlassSettings.class,NSSelectorFromString(name));
-        if (!dladdr(ptrauth_strip(imp,ptrauth_key_function_pointer),&method) || method.dli_fbase != plugin.dli_fbase) return NO;
-    }
-    return YES;
 }
 @interface WCTabBarView : UIView
 @property(nonatomic,readonly) NSInteger tabBarItemCount;
@@ -281,8 +178,8 @@ static UIEdgeInsets WCGBarInsets(UIEdgeInsets insets, UIWindow *window) {
 @implementation WCGNativeTabBar
 - (void)applyParameters {
     BOOL solid = UIAccessibilityIsReduceTransparencyEnabled();
-    WCGApplyOptics(self.layer,solid ? 1 : 1-WCValue(WCTransparency),solid ? 1 : WCValue(WCBlur));
-    WCGSetLensTiming(self,WCValue(WCDuration));
+    WCGApplyOptics(self.layer,solid ? 1 : 1-WCXConfigGlassValue(WCXGlassTransparency),solid ? 1 : WCXConfigGlassValue(WCXGlassBlur));
+    WCGSetLensTiming(self,WCXConfigGlassValue(WCXGlassDuration));
 }
 - (void)layoutSubviews {
     WCTabBarView *host = (WCTabBarView *)self.superview;
@@ -367,7 +264,7 @@ static char WCNativeBridgeKey;
     NSArray<UITabBarItem *> *items = host.items;
     if (!self.scaledIcons) self.scaledIcons = [NSMapTable weakToStrongObjectsMapTable];
     if (!self.scaledLargeIcons) self.scaledLargeIcons = [NSMapTable weakToStrongObjectsMapTable];
-    BOOL hideTitles = [NSUserDefaults.standardUserDefaults boolForKey:WCHideLargeText];
+    BOOL hideTitles = WCXConfigHideTabLabels();
     CGFloat maxIconDim = hideTitles ? WCGMaxLargeIconDimension : WCGMaxTabIconDimension;
     NSMapTable<UIImage *,UIImage *> *iconCache = hideTitles ? self.scaledLargeIcons : self.scaledIcons;
     if (host.selectedIndex < items.count) {
@@ -747,7 +644,7 @@ static void WCLayout(UIView *bar) {
     WCBarSnapshotContext *snapshot = objc_getAssociatedObject(bar,&WCBarSnapshotKey);
     WCGlassState *state = objc_getAssociatedObject(bar, &WCStateKey);
     if (state.updating) return;
-    BOOL enabled = [NSUserDefaults.standardUserDefaults boolForKey:WCEnabled] && WCSettingsMethodsAreLocal();
+    BOOL enabled = WCXConfigGlassEnabled() && WCXSettingsMethodsAreLocal();
     if (custom && (![custom respondsToSelector:@selector(items)] ||
                    ![custom respondsToSelector:@selector(tabBarItemCount)] ||
                    ![custom respondsToSelector:@selector(selectedIndex)] ||
@@ -824,11 +721,11 @@ static void WCLayout(UIView *bar) {
     }
     state.updating = YES;
     BOOL solid = UIAccessibilityIsReduceTransparencyEnabled();
-    CGFloat opacity = solid ? 1 : 1-WCValue(WCTransparency);
-    CGFloat fraction = WCValue(WCBlur)*opacity;
+    CGFloat opacity = solid ? 1 : 1-WCXConfigGlassValue(WCXGlassTransparency);
+    CGFloat fraction = WCXConfigGlassValue(WCXGlassBlur)*opacity;
     WCUpdateBlur(state,fraction);
     [UIView performWithoutAnimation:^{
-        BOOL hideTitles = [NSUserDefaults.standardUserDefaults boolForKey:WCHideLargeText];
+        BOOL hideTitles = WCXConfigHideTabLabels();
         if (!hideTitles && state.labelHidden.count) {
             for (UILabel *label in state.labelHidden) label.hidden = [state.labelHidden objectForKey:label].boolValue;
             [state.labelHidden removeAllObjects];
@@ -1039,14 +936,14 @@ static void WCLayout(UIView *bar) {
                     BOOL hadSize = !CGRectIsEmpty(state.selection.bounds);
                     BOOL slide = (changed || animating) && hadSize && !reduceMotion;
                     state.selection.frame = target;
-                    if (slide && WCValue(WCDuration) > 0 && fabs(start - CGRectGetMidX(target)) > 0.5) {
+                    if (slide && WCXConfigGlassValue(WCXGlassDuration) > 0 && fabs(start - CGRectGetMidX(target)) > 0.5) {
                         CABasicAnimation *motion = [CABasicAnimation animationWithKeyPath:@"position.x"];
                         motion.fromValue = @(start);
                         motion.toValue = @(CGRectGetMidX(target));
-                        motion.duration = WCValue(WCDuration);
+                        motion.duration = WCXConfigGlassValue(WCXGlassDuration);
                         motion.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
                         [lens addAnimation:motion forKey:key];
-                    } else if (!animating || reduceMotion || WCValue(WCDuration) <= 0) {
+                    } else if (!animating || reduceMotion || WCXConfigGlassValue(WCXGlassDuration) <= 0) {
                         [lens removeAnimationForKey:key];
                     }
                 }
@@ -1063,7 +960,17 @@ static void WCLayout(UIView *bar) {
     }];
     state.updating = NO;
 }
-static void WCRefresh(void) { for (UIView *bar in WCBars.allObjects) WCLayout(bar); }
+static void WCRefresh(void) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ WCRefresh(); });
+        return;
+    }
+    for (UIView *bar in WCBars.allObjects) WCLayout(bar);
+}
+void WCXRefreshGlassTabBars(void) {
+    if (!WCXConfigGlassEnabled()) return;
+    WCRefresh();
+}
 static void WCRefreshAfterActivation(void) {
     for (UIView *bar in WCBars.allObjects) {
         WCGlassState *state = objc_getAssociatedObject(bar,&WCStateKey);
@@ -1087,7 +994,10 @@ static void WCRefreshAfterActivation(void) {
         else if ([top isKindOfClass:UINavigationController.class]) top = ((UINavigationController *)top).visibleViewController;
         else break;
     }
-    if (top && ![top isKindOfClass:WCGlassSettings.class]) [top.navigationController pushViewController:[WCGlassSettings new] animated:YES];
+    UINavigationController *nav = [top isKindOfClass:UINavigationController.class] ? (UINavigationController *)top : top.navigationController;
+    if (nav && ![nav.topViewController isKindOfClass:WCXSettingsViewController.class]) {
+        [nav pushViewController:[WCXSettingsViewController new] animated:YES];
+    }
 }
 @end
 
@@ -1118,7 +1028,7 @@ static void WCConnectBar(UIView *bar) {
 }
 static UIView *WCPrepareBarSnapshot(UIView *view, UIView *bar) {
     if (!view || view == bar || CGRectIsEmpty(bar.bounds)) return view;
-    if (![NSUserDefaults.standardUserDefaults boolForKey:WCEnabled] || !WCSettingsMethodsAreLocal()) return view;
+    if (!WCXConfigGlassEnabled() || !WCXSettingsMethodsAreLocal()) return view;
     WCTabBarView *custom = [bar isKindOfClass:NSClassFromString(@"WCTabBarView")] ? (WCTabBarView *)bar : nil;
     // Preserve WeChat's fresh item/badge copies; only style its known transition view shapes.
     if (custom ? ![view isKindOfClass:NSClassFromString(@"WCTabBarView")] : view.class != UIView.class) return view;
@@ -1139,7 +1049,7 @@ static UIView *WCPrepareBarSnapshot(UIView *view, UIView *bar) {
     return view;
 }
 static UIImage *WCCaptureCompositedBar(UIView *bar) {
-    if (![NSThread isMainThread] || ![NSUserDefaults.standardUserDefaults boolForKey:WCEnabled] || !WCSettingsMethodsAreLocal()) return nil;
+    if (![NSThread isMainThread] || !WCXConfigGlassEnabled() || !WCXSettingsMethodsAreLocal()) return nil;
     if (![bar isKindOfClass:NSClassFromString(@"WCTabBarView")] && ![bar isKindOfClass:NSClassFromString(@"MMTabBar")]) return nil;
     if (!objc_getAssociatedObject(bar,&WCStateKey) && !objc_getAssociatedObject(bar,&WCNativeBridgeKey)) return nil;
     UIWindow *window = bar.window;
@@ -1170,7 +1080,7 @@ static UIImage *WCGVisibleHomePage(UIView *bar, UIView *home) {
     WCGlassState *state = objc_getAssociatedObject(bar,&WCStateKey);
     UIWindow *window = bar.window;
     if (![NSThread isMainThread] || !state.wash || !window || CGRectIsEmpty(window.bounds) ||
-        ![NSUserDefaults.standardUserDefaults boolForKey:WCEnabled] || !WCSettingsMethodsAreLocal()) return nil;
+        !WCXConfigGlassEnabled() || !WCXSettingsMethodsAreLocal()) return nil;
     if (home && home.window != window) return nil;
     for (UIView *v = bar; v; v = v.superview) if (v.hidden || v.alpha <= 0.01) return nil;
     CGRect plate = [state.plate convertRect:state.plate.bounds toView:window];
@@ -1207,7 +1117,7 @@ static UIImage *WCGPageBeforeSwap(UIView *bar, id transition) {
 }
 
 static UIImage *WCGPageForSidebar(id<UIViewControllerContextTransitioning> context, UITabBarController *tabs) {
-    if (![NSUserDefaults.standardUserDefaults boolForKey:WCEnabled] || !WCSettingsMethodsAreLocal()) return nil;
+    if (!WCXConfigGlassEnabled() || !WCXSettingsMethodsAreLocal()) return nil;
     UIViewController *from = [context viewControllerForKey:UITransitionContextFromViewControllerKey];
     UITabBarController *sourceTabs = [from isKindOfClass:UITabBarController.class] ? (UITabBarController *)from : from.tabBarController;
     UITabBarController *owner = sourceTabs ?: tabs;
@@ -1261,7 +1171,7 @@ static UIImage *WCCaptureSidebarBar(UITabBarController *controller, UIView *requ
     if ([controller respondsToSelector:active]) {
         id transition = ((id (*)(id,SEL))objc_msgSend)(controller,active);
         UIImage *prepared = objc_getAssociatedObject(transition,&WCPreparedTabBarImageKey);
-        if (prepared && [NSUserDefaults.standardUserDefaults boolForKey:WCEnabled] &&
+        if (prepared && WCXConfigGlassEnabled() &&
             (!requestedBar || ([transition respondsToSelector:target] &&
              ((id (*)(id,SEL))objc_msgSend)(transition,target) == requestedBar))) return prepared;
         if (requestedBar && [transition respondsToSelector:target] && [transition respondsToSelector:visible] &&
@@ -1344,7 +1254,7 @@ static BOOL WCRegisterSettings(void) {
     id manager = ((id (*)(id,SEL))objc_msgSend)(cls,shared);
     SEL add = NSSelectorFromString(@"registerControllerWithTitle:version:controller:");
     if (![manager respondsToSelector:add]) return NO;
-    ((void (*)(id,SEL,id,id,id))objc_msgSend)(manager,add,@"微信底栏玻璃",WCGVersion,NSStringFromClass(WCGlassSettings.class));
+    ((void (*)(id,SEL,id,id,id))objc_msgSend)(manager,add,@"WeChatX",WCXVersion,NSStringFromClass(WCXSettingsViewController.class));
     registered = YES;
     return YES;
 }
@@ -1387,7 +1297,7 @@ static char WCGSettingsSectionKey;
             if (![sectionsClass respondsToSelector:@selector(defaultSection)] ||
                 ![cellsClass respondsToSelector:@selector(normalCellForSel:target:title:)]) return;
             section = [sectionsClass defaultSection];
-            id cell = [cellsClass normalCellForSel:@selector(wcg_showTabGlassSettings) target:self title:@"微信底栏玻璃"];
+            id cell = [cellsClass normalCellForSel:@selector(wcg_showTabGlassSettings) target:self title:@"WeChatX"];
             if (![section respondsToSelector:@selector(addCell:)] || !cell) return;
             [section addCell:cell];
             objc_setAssociatedObject(manager,&WCGSettingsSectionKey,section,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1399,7 +1309,7 @@ static char WCGSettingsSectionKey;
 %new
 - (void)wcg_showTabGlassSettings {
     UINavigationController *nav = [(UIViewController *)self navigationController];
-    if (![nav.topViewController isKindOfClass:WCGlassSettings.class]) [nav pushViewController:[WCGlassSettings new] animated:YES];
+    if (![nav.topViewController isKindOfClass:WCXSettingsViewController.class]) [nav pushViewController:[WCXSettingsViewController new] animated:YES];
 }
 %end
 
@@ -1420,16 +1330,27 @@ static char WCGSettingsSectionKey;
 %end
 
 %ctor {
+#if (!defined(DEBUG) || !DEBUG) && (!defined(WCX_DEV_BUILD) || !WCX_DEV_BUILD)
     struct kinfo_proc process = {0};
     int keys[] = {CTL_KERN,KERN_PROC,KERN_PROC_PID,getpid()};
     size_t length = sizeof(process);
     if (sysctl(keys,4,&process,&length,NULL,0) == 0 && (process.kp_proc.p_flag & P_TRACED)) return;
+#endif
+    WCXConfigEnsureMigrated();
     if (@available(iOS 26.0,*)) {
         %init(WCGNativeDesign);
     }
     %init;
+    [NSNotificationCenter.defaultCenter addObserverForName:WCXConfigDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        NSString *scope = note.userInfo[WCXConfigChangedScopeKey];
+        if (!scope || [scope isEqualToString:WCXConfigScopeGlass] || [scope isEqualToString:WCXConfigScopeAll]) {
+            WCRefresh();
+        }
+    }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        (void)note;
         WCRefreshAfterActivation();
     }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{ WCRegisterSettings(); });
+    WCXDiagLog(@"core", @"init", 0, @"WeChatX %@ initialized (settingsLocal=%@)", WCXVersion, WCXSettingsMethodsAreLocal() ? @"YES" : @"NO");
 }

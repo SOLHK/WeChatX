@@ -1,31 +1,36 @@
-#import "WCGAboutSection.h"
-static NSString *const FNVersion = WCGVersion;
-static NSString *const FNRepositoryURL = @"https://apt.mjh.im";
-static NSString *const FNAuthorURL = @"https://mjh.im/";
-static NSString *const FNTelegramURL = @"https://t.me/junhongdev";
-static NSString *const FNCoffeeURL = @"alipays://platformapi/startapp?saId=10000007&qrcode=https%3A%2F%2Fqr.alipay.com%2Ffkx180736inoxop5mkbqh83%3F_s%3Dweb-other&launchKey=c7f8d186-3e05-4668-a7eb-8cf336c2108f-1780370320745";
-
+#import "WCXAboutSection.h"
+#import "WCXConfig.h"
 #import "WCGSupportPanel.h"
 
+static NSString *const kWCXForkRepoURL = @"https://github.com/SOLHK/WeChatX";
+static NSString *const kWCXUpstreamRepoURL = @"https://github.com/5hux1n/WCTabBarGlass";
 
+// Preserved verbatim from upstream WCTabBarGlass (author: Junhong / 5hux1n).
+static NSString *const kUpstreamRepositoryURL = @"https://apt.mjh.im";
+static NSString *const kUpstreamAuthorURL = @"https://mjh.im/";
+static NSString *const kUpstreamTelegramURL = @"https://t.me/junhongdev";
+static NSString *const kUpstreamCoffeeURL = @"alipays://platformapi/startapp?saId=10000007&qrcode=https%3A%2F%2Fqr.alipay.com%2Ffkx180736inoxop5mkbqh83%3F_s%3Dweb-other&launchKey=c7f8d186-3e05-4668-a7eb-8cf336c2108f-1780370320745";
 
 #pragma mark - 工具
 
-static void WCGAboutOpenURL(NSString *url, void (^failure)(void)) {
+static void WCXAboutOpenURL(NSString *url, void (^failure)(void)) {
     NSURL *target = url.length ? [NSURL URLWithString:url] : nil;
-    if (!target) { if (failure) failure(); return; }
+    if (!target) {
+        if (failure) failure();
+        return;
+    }
     [UIApplication.sharedApplication openURL:target options:@{} completionHandler:^(BOOL success) {
         if (!success && failure) dispatch_async(dispatch_get_main_queue(), failure);
     }];
 }
 
-static BOOL WCGAboutCanPresent(UIViewController *page) {
+static BOOL WCXAboutCanPresent(UIViewController *page) {
     return page && page.isViewLoaded && page.view.window && !page.presentedViewController;
 }
 
-static void WCGAboutAlert(UIViewController *page, NSString *title, NSString *message) {
+static void WCXAboutAlert(UIViewController *page, NSString *title, NSString *message) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!WCGAboutCanPresent(page)) return;
+        if (!WCXAboutCanPresent(page)) return;
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
@@ -34,7 +39,7 @@ static void WCGAboutAlert(UIViewController *page, NSString *title, NSString *mes
     });
 }
 
-static void WCGAboutToast(UIView *host, NSString *text) {
+static void WCXAboutToast(UIView *host, NSString *text) {
     if (!host || !text.length) return;
     UILabel *label = [UILabel new];
     label.text = text;
@@ -51,22 +56,26 @@ static void WCGAboutToast(UIView *host, NSString *text) {
     label.alpha = 0;
     [host addSubview:label];
     [UIView animateWithDuration:0.2 animations:^{ label.alpha = 1; } completion:^(BOOL done) {
+        (void)done;
         [UIView animateWithDuration:0.25 delay:1.3 options:0 animations:^{ label.alpha = 0; }
-                         completion:^(BOOL f) { [label removeFromSuperview]; }];
+                         completion:^(BOOL finished) {
+            (void)finished;
+            [label removeFromSuperview];
+        }];
     }];
 }
 
-static void WCGAboutCopy(NSString *text, UIViewController *page, NSString *toast) {
+static void WCXAboutCopy(NSString *text, UIViewController *page, NSString *toast) {
     if (!text.length) return;
     UIPasteboard.generalPasteboard.string = text;
     [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
-    WCGAboutToast(page.view.window ?: page.view, toast);
+    WCXAboutToast(page.view.window ?: page.view, toast);
 }
 
-static void WCGAboutPresentSheet(UIAlertController *sheet, UIViewController *page, UIView *source) {
-    if (!WCGAboutCanPresent(page)) return;
+static void WCXAboutPresentSheet(UIAlertController *sheet, UIViewController *page, UIView *source) {
+    if (!WCXAboutCanPresent(page)) return;
     UIPopoverPresentationController *pop = sheet.popoverPresentationController;
-    if (pop) {   // iPad：指向点击的那一行，没有就居中
+    if (pop) {
         if (source.window) {
             pop.sourceView = source;
             pop.sourceRect = source.bounds;
@@ -79,111 +88,115 @@ static void WCGAboutPresentSheet(UIAlertController *sheet, UIViewController *pag
     [page presentViewController:sheet animated:YES completion:nil];
 }
 
-static NSString *WCGAboutRepoURL(void) {
-    NSString *repo = FNRepositoryURL ?: @"";
+static NSString *WCXAboutUpstreamRepoURL(void) {
+    NSString *repo = kUpstreamRepositoryURL ?: @"";
     if (repo.length && ![repo containsString:@"://"]) repo = [@"https://" stringByAppendingString:repo];
-    // 源地址统一带尾斜杠，Sileo / Irisin 都按这个格式识别。
     if (repo.length && ![repo hasSuffix:@"/"]) repo = [repo stringByAppendingString:@"/"];
     return repo;
 }
 
 #pragma mark - 文案
 
-NSString *WCGAboutTitle(NSInteger item) {
-    if (item == kFNTelegramEntry) return @"关注tg频道";
-    if (item == kFNSourceEntry) return @"添加越狱源";
-    if (item == kFNCoffeeEntry) return @"请我喝杯咖啡";
-    return nil;
+NSString *WCXAboutTitle(NSInteger item) {
+    switch (item) {
+        case kWCXForkRepoEntry: return @"WeChatX 仓库（二改维护）";
+        case kWCXUpstreamRepoEntry: return @"上游 WCTabBarGlass 仓库";
+        case kWCXUpstreamSourceEntry: return @"上游作者越狱源";
+        case kWCXUpstreamTelegramEntry: return @"上游作者 Telegram";
+        case kWCXUpstreamCoffeeEntry: return @"赞赏上游原作者 (Junhong)";
+        default: return nil;
+    }
 }
 
-NSString *WCGAboutSubtitle(NSInteger item) {
-    if (item == kFNTelegramEntry) return @"@junhongdev";
-    if (item == kFNSourceEntry) return @"apt.mjh.im";
-    if (item == kFNCoffeeEntry) return @"支付宝 / 微信";
-    return nil;
+NSString *WCXAboutSubtitle(NSInteger item) {
+    switch (item) {
+        case kWCXForkRepoEntry: return @"SOLHK/WeChatX";
+        case kWCXUpstreamRepoEntry: return @"5hux1n/WCTabBarGlass";
+        case kWCXUpstreamSourceEntry: return @"apt.mjh.im";
+        case kWCXUpstreamTelegramEntry: return @"@junhongdev";
+        case kWCXUpstreamCoffeeEntry: return @"支付宝 / 微信";
+        default: return nil;
+    }
 }
 
 #pragma mark - 面板
 
-static void WCGAboutShowCoffeeSheet(UIViewController *page, UIView *source) {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"请我喝杯咖啡 ☕"
-                                                                   message:@"你的支持是持续更新的动力，谢谢！"
+static void WCXAboutShowUpstreamCoffeeSheet(UIViewController *page, UIView *source) {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"赞赏上游原作者 Junhong ☕"
+                                                                   message:@"底栏液态玻璃核心来自上游项目 WCTabBarGlass，赞赏直达原作者 Junhong。"
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     __weak UIViewController *weakPage = page;
     [sheet addAction:[UIAlertAction actionWithTitle:@"支付宝" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        WCGAboutOpenURL(FNCoffeeURL, ^{
-            WCGAboutAlert(weakPage, @"无法打开支付宝", @"请确认已安装支付宝后重试。");
+        (void)a;
+        WCXAboutOpenURL(kUpstreamCoffeeURL, ^{
+            WCXAboutAlert(weakPage, @"无法打开支付宝", @"请确认已安装支付宝后重试。");
         });
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"微信赞赏" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        (void)a;
         void (^openReward)(void) = ^{
-            if (!WCGOpenWechatReward(weakPage))
-                WCGAboutAlert(weakPage, @"无法打开微信赞赏", @"当前微信版本未能打开赞赏页面。");
+            if (!WCGOpenWechatReward(weakPage)) {
+                WCXAboutAlert(weakPage, @"无法打开微信赞赏", @"当前微信版本未能打开赞赏页面。");
+            }
         };
-        // UIAlertController dismisses itself after invoking its action.
         dispatch_async(dispatch_get_main_queue(), ^{
             id<UIViewControllerTransitionCoordinator> transition = weakPage.presentedViewController.transitionCoordinator;
             if (![transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
                 if (!context.isCancelled) openReward();
-            }]) openReward();
+            }]) {
+                openReward();
+            }
         });
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    WCGAboutPresentSheet(sheet, page, source);
+    WCXAboutPresentSheet(sheet, page, source);
 }
 
-// Irisin：irisin://repository/add?url=<完整 http(s) 地址>
-static NSString *WCGAboutIrisinAddURL(NSString *repo) {
+static NSString *WCXAboutIrisinAddURL(NSString *repo) {
     NSURLComponents *c = [NSURLComponents new];
     c.scheme = @"irisin";
     c.host = @"repository";
     c.path = @"/add";
-    c.queryItems = @[[NSURLQueryItem queryItemWithName:@"url" value:repo]];
+    c.queryItems = @[ [NSURLQueryItem queryItemWithName:@"url" value:repo] ];
     return c.URL.absoluteString;
 }
 
-// 顺序尝试 Sileo → Irisin → Zebra；全部失败就复制源地址并 Toast。
-static void WCGAboutTryOpenSource(NSArray<NSString *> *urls, NSUInteger index, UIViewController *page) {
+static void WCXAboutTryOpenSource(NSArray<NSString *> *urls, NSUInteger index, UIViewController *page) {
     if (index >= urls.count) {
-        WCGAboutCopy(WCGAboutRepoURL(), page, @"已复制源地址");
+        WCXAboutCopy(WCXAboutUpstreamRepoURL(), page, @"已复制上游源地址");
         return;
     }
     NSURL *url = [NSURL URLWithString:urls[index]];
-    if (!url) { WCGAboutTryOpenSource(urls, index + 1, page); return; }
+    if (!url) {
+        WCXAboutTryOpenSource(urls, index + 1, page);
+        return;
+    }
     [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL success) {
         if (success) return;
         dispatch_async(dispatch_get_main_queue(), ^{
-            WCGAboutTryOpenSource(urls, index + 1, page);
+            WCXAboutTryOpenSource(urls, index + 1, page);
         });
     }];
 }
 
-static void WCGAboutOpenSource(UIViewController *page) {
-    NSString *repo = WCGAboutRepoURL();
+static void WCXAboutOpenUpstreamSource(UIViewController *page) {
+    NSString *repo = WCXAboutUpstreamRepoURL();
     if (!repo.length) return;
-    WCGAboutTryOpenSource(@[
+    WCXAboutTryOpenSource(@[
         [@"sileo://source/" stringByAppendingString:repo],
-        WCGAboutIrisinAddURL(repo),
+        WCXAboutIrisinAddURL(repo),
         [@"zbra://sources/add/" stringByAppendingString:repo],
     ], 0, page);
 }
 
 #pragma mark - 页脚
 
-// 「2.0.0+4」→「2.0.0」
-static NSString *WCGAboutShortVersion(void) {
-    NSString *v = FNVersion ?: @"";
-    NSRange plus = [v rangeOfString:@"+"];
-    return plus.location == NSNotFound ? v : [v substringToIndex:plus.location];
-}
-
-UIView *WCGAboutFooterView(void) {
-    // Installed as tableFooterView so this content cannot pin as a section footer.
+UIView *WCXAboutFooterView(void) {
     UIView *container = [UIView new];
     container.backgroundColor = UIColor.clearColor;
 
     UILabel *first = [UILabel new];
-    first.text = [NSString stringWithFormat:@"微信底栏玻璃 · v %@", WCGAboutShortVersion()];
+    first.text = [NSString stringWithFormat:@"WeChatX · v %@ · 二改维护：SOLHK", WCXVersion];
     first.font = [UIFont systemFontOfSize:12];
     first.textColor = UIColor.secondaryLabelColor;
     first.textAlignment = NSTextAlignmentCenter;
@@ -191,7 +204,7 @@ UIView *WCGAboutFooterView(void) {
     [container addSubview:first];
 
     UILabel *prefix = [UILabel new];
-    prefix.text = @"Made with ♥ by ";
+    prefix.text = @"基于 WCTabBarGlass (MIT) by ";
     prefix.font = [UIFont systemFontOfSize:12];
     prefix.textColor = UIColor.secondaryLabelColor;
 
@@ -201,11 +214,11 @@ UIView *WCGAboutFooterView(void) {
     author.tintColor = UIColor.systemBlueColor;
     [author addAction:[UIAction actionWithHandler:^(UIAction *action) {
         (void)action;
-        NSURL *url = [NSURL URLWithString:FNAuthorURL];
+        NSURL *url = [NSURL URLWithString:kUpstreamAuthorURL];
         if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
     }] forControlEvents:UIControlEventTouchUpInside];
 
-    UIStackView *second = [[UIStackView alloc] initWithArrangedSubviews:@[prefix, author]];
+    UIStackView *second = [[UIStackView alloc] initWithArrangedSubviews:@[ prefix, author ]];
     second.axis = UILayoutConstraintAxisHorizontal;
     second.spacing = 0;
     second.alignment = UIStackViewAlignmentCenter;
@@ -222,13 +235,28 @@ UIView *WCGAboutFooterView(void) {
     return container;
 }
 
-CGFloat WCGAboutFooterHeight(void) { return 68; }
+CGFloat WCXAboutFooterHeight(void) { return 72; }
 
 #pragma mark - 点击
 
-void WCGAboutHandleTapFromView(NSInteger item, UIViewController *page, UIView *sourceView) {
-    if (item == kFNTelegramEntry) { WCGAboutOpenURL(FNTelegramURL, nil); return; }
-    if (item == kFNSourceEntry)   { WCGAboutOpenSource(page); return; }
-    if (item == kFNCoffeeEntry) { WCGAboutShowCoffeeSheet(page, sourceView); return; }
-    // 版本行只展示，无点击行为。
+void WCXAboutHandleTapFromView(NSInteger item, UIViewController *page, UIView *sourceView) {
+    switch (item) {
+        case kWCXForkRepoEntry:
+            WCXAboutOpenURL(kWCXForkRepoURL, nil);
+            return;
+        case kWCXUpstreamRepoEntry:
+            WCXAboutOpenURL(kWCXUpstreamRepoURL, nil);
+            return;
+        case kWCXUpstreamTelegramEntry:
+            WCXAboutOpenURL(kUpstreamTelegramURL, nil);
+            return;
+        case kWCXUpstreamSourceEntry:
+            WCXAboutOpenUpstreamSource(page);
+            return;
+        case kWCXUpstreamCoffeeEntry:
+            WCXAboutShowUpstreamCoffeeSheet(page, sourceView);
+            return;
+        default:
+            return;
+    }
 }

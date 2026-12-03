@@ -1,0 +1,123 @@
+name: Build WeChatX
+
+on:
+  push:
+    branches: [ main, test ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Upstream Baseline & WeChatX (Theos / macOS)
+    runs-on: macos-26
+    env:
+      THEOS: ${{ runner.temp }}/theos
+      UPSTREAM_SHA: 0332e4473a7a1da0129a93a9ba9b8b3af6a291ae
+
+    steps:
+      - name: Checkout repository (with upstream history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Inspect macOS, Xcode & iOS SDK toolchain
+        run: |
+          sw_vers
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphoneos clang --version
+
+      - name: Install Theos prerequisites (ldid, dpkg)
+        run: |
+          brew install ldid dpkg
+
+      - name: Install Theos & link Xcode iOS SDK
+        run: |
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
+          mkdir -p "$THEOS/sdks"
+          ln -s "$SDK_PATH" "$THEOS/sdks/iPhoneOS${SDK_VER}.sdk"
+          ls -la "$THEOS/sdks"
+
+      - name: Verify untouched upstream baseline build (WCTabBarGlass)
+        run: |
+          UPSTREAM_DIR="${{ runner.temp }}/upstream-baseline"
+          rm -rf "$UPSTREAM_DIR"
+          mkdir -p "$UPSTREAM_DIR"
+          git archive "$UPSTREAM_SHA" | tar -x -C "$UPSTREAM_DIR"
+          cd "$UPSTREAM_DIR"
+          echo "=== Building upstream baseline $UPSTREAM_SHA (rootless) ==="
+          make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          ls -la packages/
+          UPSTREAM_DYLIB="$(find .theos/obj -name 'WCTabBarGlass.dylib' | head -n 1)"
+          file "$UPSTREAM_DYLIB"
+          lipo -info "$UPSTREAM_DYLIB"
+          otool -L "$UPSTREAM_DYLIB"
+          dpkg-deb -I packages/*.deb
+
+      - name: Build WeChatX Rootless (Release)
+        run: |
+          mkdir -p dist/rootless
+          make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          cp packages/*.deb dist/rootless/
+          DYLIB_PATH="$(find .theos/obj -name 'WeChatX.dylib' | head -n 1)"
+          cp "$DYLIB_PATH" dist/rootless/WeChatX.dylib
+          echo "=== Rootless Release Verification ==="
+          file dist/rootless/WeChatX.dylib
+          lipo -info dist/rootless/WeChatX.dylib
+          otool -L dist/rootless/WeChatX.dylib
+          dpkg-deb -I dist/rootless/*.deb
+          dpkg-deb -c dist/rootless/*.deb
+
+      - name: Build WeChatX Rootful (Release)
+        run: |
+          mkdir -p dist/rootful
+          make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=
+          cp packages/*.deb dist/rootful/
+          DYLIB_PATH="$(find .theos/obj -name 'WeChatX.dylib' | head -n 1)"
+          cp "$DYLIB_PATH" dist/rootful/WeChatX.dylib
+          echo "=== Rootful Release Verification ==="
+          file dist/rootful/WeChatX.dylib
+          lipo -info dist/rootful/WeChatX.dylib
+          otool -L dist/rootful/WeChatX.dylib
+          dpkg-deb -I dist/rootful/*.deb
+          dpkg-deb -c dist/rootful/*.deb
+
+      - name: Build WeChatX Rootless (Debug / Dev build)
+        run: |
+          mkdir -p dist/debug-rootless
+          make clean stage DEBUG=1 THEOS_PACKAGE_SCHEME=rootless
+          DYLIB_PATH="$(find .theos/obj/debug -name 'WeChatX.dylib' | head -n 1)"
+          cp "$DYLIB_PATH" dist/debug-rootless/WeChatX-debug.dylib
+          echo "=== Rootless Debug Verification ==="
+          file dist/debug-rootless/WeChatX-debug.dylib
+          lipo -info dist/debug-rootless/WeChatX-debug.dylib
+          otool -L dist/debug-rootless/WeChatX-debug.dylib
+
+      - name: Generate build manifest & SHA256 checksums
+        run: |
+          SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
+          {
+            echo "Project: WeChatX"
+            echo "Commit: $GITHUB_SHA"
+            echo "Ref: $GITHUB_REF_NAME"
+            echo "Upstream: 5hux1n/WCTabBarGlass @ $UPSTREAM_SHA"
+            echo "Xcode: $(xcodebuild -version | tr '\n' ' ')"
+            echo "iOS SDK: $SDK_VER"
+            echo "Built Schemes: rootless (iOS 15.0+, arm64/arm64e), rootful (iOS 14.0+, arm64/arm64e), debug-rootless (dylib)"
+            echo "Not Built: roothide (requires RootHide fork of Theos; not built in this standard Theos workflow)"
+          } > dist/BUILD_INFO.txt
+          (cd dist && shasum -a 256 rootless/* rootful/* debug-rootless/* > SHA256SUMS.txt)
+          cat dist/BUILD_INFO.txt
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload WeChatX build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WeChatX-artifacts
+          path: dist/
+          retention-days: 30
