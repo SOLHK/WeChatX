@@ -293,6 +293,31 @@ static BOOL WCXEvaluateNavigationEligibility(UINavigationController *nav, UIGest
         return YES;
     }
 
+    UIViewController *topVC = nav.topViewController;
+    if (topVC) {
+        SEL duringPopSel = NSSelectorFromString(@"isDuringInteractivePop");
+        if ([topVC respondsToSelector:duringPopSel] && ((BOOL (*)(id, SEL))objc_msgSend)(topVC, duringPopSel)) {
+            if (reasonOut) *reasonOut = @"host-already-interactive-popping";
+            return YES;
+        }
+        SEL beingPopSel = NSSelectorFromString(@"m_bIsBeingInteractivePop");
+        if ([topVC respondsToSelector:beingPopSel] && ((BOOL (*)(id, SEL))objc_msgSend)(topVC, beingPopSel)) {
+            if (reasonOut) *reasonOut = @"host-being-interactive-pop";
+            return YES;
+        }
+        SEL dismissPanSel = NSSelectorFromString(@"interactiveDismissPanGesture");
+        if ([topVC respondsToSelector:dismissPanSel]) {
+            id dismissPan = ((id (*)(id, SEL))objc_msgSend)(topVC, dismissPanSel);
+            if ([dismissPan isKindOfClass:UIGestureRecognizer.class]) {
+                UIGestureRecognizerState dst = ((UIGestureRecognizer *)dismissPan).state;
+                if (dst == UIGestureRecognizerStateBegan || dst == UIGestureRecognizerStateChanged) {
+                    if (reasonOut) *reasonOut = @"host-interactive-dismiss-active";
+                    return YES;
+                }
+            }
+        }
+    }
+
     NSString *eligReason = nil;
     if (!WCXEvaluateNavigationEligibility(nav, contentPop, &eligReason)) {
         if (reasonOut) *reasonOut = eligReason ?: @"ineligible";
@@ -502,7 +527,7 @@ static BOOL WCXEvaluateNavigationEligibility(UINavigationController *nav, UIGest
     [self detachGate];
     [self detachObserverFromRecognizer:rec];
     if (rec) {
-        objc_setAssociatedObject(rec, &kWCXManagedContentPopMarkerKey, nil, OBJC_ASSOCIATION_ASSIGN);
+        objc_setAssociatedObject(rec, &kWCXManagedContentPopMarkerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (self.pluginModifiedEnabled && self.hasRecordedHostBaseline) {
             if (rec.enabled != self.hostOriginalEnabled) {
                 rec.enabled = self.hostOriginalEnabled;

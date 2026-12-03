@@ -35,6 +35,7 @@ static NSHashTable<UIViewController *> *kWCXTrackedMainFrames = nil;
 @property (nonatomic) BOOL origAccessibilityElementsHidden;
 @property (nonatomic) BOOL origClipsToBounds;
 @property (nonatomic) CGRect origFrame;
+@property (nonatomic) BOOL origFrameHeightValid;
 @property (nonatomic) BOOL adjustedSharedFooterHeight;
 @property (nonatomic) CGFloat origSharedFooterHeight;
 
@@ -299,8 +300,12 @@ static void WCXApplyHideToTarget(WCXInviteHideState *state,
         state.origAccessibilityElementsHidden = target.accessibilityElementsHidden;
         state.origClipsToBounds = target.clipsToBounds;
         state.origFrame = target.frame;
+        state.origFrameHeightValid = (CGRectGetHeight(target.frame) > 0.5);
         state.adjustedSharedFooterHeight = NO;
         state.origSharedFooterHeight = tableView.tableFooterView ? CGRectGetHeight(tableView.tableFooterView.frame) : 0.0;
+    } else if (!state.origFrameHeightValid && CGRectGetHeight(target.frame) > 0.5) {
+        state.origFrame = target.frame;
+        state.origFrameHeightValid = YES;
     }
 
     target.hidden = YES;
@@ -397,15 +402,19 @@ static void WCXRestoreIfNeeded(WCXInviteHideState *state, UITableView *tableView
         target.clipsToBounds = state.origClipsToBounds;
 
         if (target.translatesAutoresizingMaskIntoConstraints) {
-            CGRect restored = target.frame;
-            restored.size.height = state.origFrame.size.height;
-            target.frame = restored;
+            if (state.origFrameHeightValid) {
+                CGRect restored = target.frame;
+                restored.size.height = state.origFrame.size.height;
+                target.frame = restored;
+            } else {
+                [target sizeToFit];
+            }
             if (state.adjustedSharedFooterHeight && currentFooter && currentFooter != target) {
                 CGRect ff = currentFooter.frame;
                 ff.size.height = state.origSharedFooterHeight;
                 currentFooter.frame = ff;
             }
-        } else if (state.hiddenAsWholeTableFooter && currentFooter == target) {
+        } else if (state.hiddenAsWholeTableFooter && currentFooter == target && state.origFrameHeightValid) {
             CGRect restored = currentFooter.frame;
             restored.size.height = state.origFrame.size.height;
             currentFooter.frame = restored;
@@ -632,16 +641,53 @@ static void WCXAppendSanitizedSubtree(NSMutableString *out, UIView *view, NSUInt
     }
 }
 
+static UIViewController *WCXOnDemandDiscoverRootTabController(void) {
+    UIWindow *activeWindow = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        for (UIWindow *w in ws.windows) {
+            if (w.isKeyWindow && !w.hidden) {
+                activeWindow = w;
+                break;
+            }
+            if (!activeWindow && !w.hidden && w.rootViewController) {
+                activeWindow = w;
+            }
+        }
+        if (activeWindow.isKeyWindow) break;
+    }
+    UIViewController *root = activeWindow.rootViewController;
+    if ([root isKindOfClass:UITabBarController.class]) {
+        UIViewController *firstTab = ((UITabBarController *)root).viewControllers.firstObject;
+        if ([firstTab isKindOfClass:UINavigationController.class]) {
+            return ((UINavigationController *)firstTab).viewControllers.firstObject;
+        }
+        return firstTab;
+    }
+    if ([root isKindOfClass:UINavigationController.class]) {
+        return ((UINavigationController *)root).viewControllers.firstObject;
+    }
+    return root;
+}
+
 static NSString *WCXInviteHideDiagnosticSection(void) {
     NSMutableString *out = [NSMutableString string];
     [out appendFormat:@"Feature Switch: %@\n", WCXConfigHideInviteFriendEnabled() ? @"ON" : @"OFF"];
-    [out appendString:@"Runtime Adaptation Note: Conservative match for NewMainFrameViewController (m_inviteFriendFooterView / tableFooterView + showInviteFriendList). If current WeChat uses a different structure, share this sanitized structural snapshot.\n"];
+    [out appendString:@"Status: 邀请入口适配待运行时定位（当前仅对已验证的 NewMainFrameViewController m_inviteFriendFooterView / tableFooterView+showInviteFriendList 做保守匹配，未匹配时不猜删视图）\n"];
 
     NSArray<UIViewController *> *vcs = kWCXTrackedMainFrames.allObjects;
     [out appendFormat:@"Tracked NewMainFrameViewControllers: %lu\n", (unsigned long)vcs.count];
     if (vcs.count == 0) {
-        [out appendString:@"  (Visit WeChat main Chats tab first, then open this report.)\n"];
-        return out;
+        UIViewController *discovered = WCXOnDemandDiscoverRootTabController();
+        if (discovered) {
+            [out appendFormat:@"  (NewMainFrameViewController not yet hooked; on-demand first-tab root discovered: %@)\n",
+             NSStringFromClass(discovered.class)];
+            vcs = @[ discovered ];
+        } else {
+            [out appendString:@"  (Visit WeChat main Chats tab first, then open this report.)\n"];
+            return out;
+        }
     }
 
     for (UIViewController *vc in vcs) {
